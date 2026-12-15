@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="application-name" content="paper-radar-workbench">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="radar-key" content="RADAR_TOKEN"><title>研迹 · 文献追踪</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script>
+</head><body>
+<aside id="side">
+  <div class="brand"><svg viewBox="0 0 40 40" width="38" height="38" fill="none" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="11" fill="#176a57"/><path d="M9 16l11-6 11 6-11 6zM9 21l11 6 11-6M9 26l11 6 11-6" stroke="white" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="29" cy="10" r="3.7" fill="#d6f68d" stroke="#176a57" stroke-width="1.7"/></svg>
+  <div>研迹<small>PAPER RADAR</small></div><button id="hide" aria-label="关闭导航" data-act="menu" data-icon="x"></button></div>
+  <nav id="nav"></nav><div class="nav-title">追踪主题<button data-act="settings" data-icon="plus" title="管理主题" aria-label="管理主题"></button></div>
+  <div id="topics"></div>
+  <div class="bottom"><button data-act="log" data-icon="history">检索记录</button><button data-act="settings" data-icon="sliders">追踪设置</button>
+  <button data-act="tools" class="plug"><span data-icon="plug"></span><span>MCP 工具<small id="mcpstate">检查中</small></span><span data-icon="right"></span></button></div>
+</aside>
+<div id="shade" data-act="menu"></div>
+<main>
+  <header><div class="crumb"><button data-act="menu" id="menu" data-icon="menu" aria-label="导航"></button>工作台 <span data-icon="right"></span> <b id="page">文献动态</b></div>
+  <div class="headright"><span id="clock"></span><button class="soft" data-act="report" data-icon="download">导出日报</button></div></header>
+  <div id="wrap">
+    <div class="intro"><div><h1 id="heading">文献动态</h1><p id="subtitle">正在读取本地文献库…</p></div>
+    <div class="actions"><button class="soft" id="period" data-act="settings"></button><button class="primary" data-act="sync" id="sync">立即追踪</button></div></div>
+    <div id="warning" hidden></div>
+    <section class="stats" aria-label="追踪概况" id="stats"></section>
+    <div class="tools">
+      <div id="tabs" role="group" aria-label="文献筛选"></div>
+      <div class="search"><span data-icon="search"></span><input type="search" id="q" placeholder="搜标题、期刊、DOI…" aria-label="搜索文献"></div>
+    </div>
+    <div class="listhead"><span id="listnum"></span><div><label class="check"><input type="checkbox" id="oa"> 仅开放获取</label>
+    <select id="sort" aria-label="文献排序"><option value="best">重点期刊优先</option><option value="latest">发表时间由新到旧</option><option value="found">收录时间由新到旧</option></select></div></div>
+    <div id="list" aria-live="polite"></div>
+    <div id="comparebar" hidden></div>
+    <footer>研迹 · 数据保存在本机　 <button data-act="log">查看检索范围与来源</button></footer>
+  </div>
+</main>
+<dialog id="modal"><div id="dialogHead"><h2 id="modalTitle"></h2><button data-act="close" data-icon="x" aria-label="关闭"></button></div><div id="modalBody"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

@@ -1,0 +1,65 @@
+{
+  "days": 3,
+  "at": "08:00",
+  "enabled": true,
+  "topics": [
+    {
+      "name": "虚拟细胞",
+      "keywords": [],
+      "enabled": true
+    },
+    {
+      "name": "生物基础模型",
+      "keywords": [],
+      "enabled": true
+    },
+    {
+      "name": "精神疾病与脑影像",
+      "keywords": [],
+      "enabled": true
+    }
+  ],
+  "journals": [
+    "Nature",
+    "Science",
+    "Cell",
+    "Nature Methods",
+    "Nature Biotechnology",
+    "Nature Machine Intelligence",
+    "Nature Genetics",
+    "Nature Medicine",
+    "Nature Neuroscience",
+    "Nature Biomedical Engineering",
+    "Nature Computational Science",
+    "Nature Cell Biology",
+    "Nature Mental Health",
+    "Nature Human Behaviour",
+    "Nature Communications",
+    "Nature Aging",
+    "Nature Reviews Genetics",
+    "Nature Reviews Neuroscience",
+    "Science Advances",
+    "Science Translational Medicine",
+    "Science Signaling",
+    "Science Robotics",
+    "Cell Systems",
+    "Cell Genomics",
+    "Cell Reports",
+    "Cell Reports Medicine",
+    "Cell Stem Cell",
+    "Cell Metabolism",
+    "Cancer Cell",
+    "Molecular Cell",
+    "Neuron",
+    "Med",
+    "Patterns",
+    "American Journal of Psychiatry",
+    "JAMA Psychiatry",
+    "Molecular Psychiatry",
+    "Translational Psychiatry",
+    "Biological Psychiatry",
+    "The Lancet Psychiatry",
+    "NPJ Digital Medicine",
+    "NPJ Systems Biology and Applications"
+  ]
+}

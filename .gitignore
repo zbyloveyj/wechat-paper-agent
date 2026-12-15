@@ -11,3 +11,14 @@ final/
 *.pdf
 *.zip
 candidates*.json
+.mcpdeps/
+.uideps/
+.radar/
+*.sqlite*
+*.local.json
+*.local.toml
+*.log
+.qa/
+.run/
+profiles.local/
+*.pid
