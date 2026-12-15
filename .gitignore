@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+.deps/
+.pdfdeps/
+output/
+final/
+*.pdf
+*.zip
+candidates*.json
