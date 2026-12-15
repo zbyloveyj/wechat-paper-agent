@@ -111,8 +111,23 @@ def serve(provider=False):
             """Return local tracking topics, search terms, schedule and last run."""
             with closing(lib.connect()) as db:
                 p = lib.config(db)
-                return {'profile': p, 'terms': {t['name']: c.terms(t) for t in lib.active(p)},
+                return {'profile': {k: v for k, v in p.items() if k != 'writing'},
+                        'terms': {t['name']: c.terms(t) for t in lib.active(p)},
                         'last': lib.recent(db, 1), 'sources': radar.source_names()}
+
+        @server.tool(annotations=read)
+        def recommended_papers(new_only: bool = False) -> dict:
+            """Return the ranked shortlist under the active local profile, excluding notes and writing samples."""
+            with closing(lib.connect()) as db:
+                return lib.recommendations(db, new_only)
+
+        @server.tool(annotations=read)
+        def preview_preferences(request: str) -> dict:
+            """Preview common Chinese tracking preferences on cached data. No changes or network access."""
+            with closing(lib.connect()) as db:
+                result = lib.preview(db, lib.config(db), request)
+                result.pop('profile')
+                return result
 
         @server.tool(annotations=read)
         def find_papers(topic: str = '', priority_only: bool = False, limit: int = 20,

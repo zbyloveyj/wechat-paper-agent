@@ -54,7 +54,10 @@ def claim(db, point, force):
     db.execute('BEGIN IMMEDIATE')
     profile = lib.config(db)
     stamp = point.isoformat(timespec='seconds')
-    profile_id = lib.key([profile, bridge.sources()])
+    # Keep the original scheduling key for existing configurations. Editing preferences
+    # can re-rank a cached library without spending another network scan.
+    search_settings = {k: profile[k] for k in ('topics', 'journals', 'days', 'at', 'enabled')}
+    profile_id = lib.key([search_settings, bridge.sources()])
     with db:
         db.execute("UPDATE runs SET status='interrupted',finished=? WHERE status='running' AND started<?",
                    (stamp, (point - dt.timedelta(hours=2)).isoformat(timespec='seconds')))
@@ -70,7 +73,8 @@ def claim(db, point, force):
             if attempts and point - dt.datetime.fromisoformat(attempts[0]['started']) < dt.timedelta(minutes=30):
                 return {'status': 'retry_later'}
         a, b = window(point.date(), profile['days'])
-        info = dict(start=a, end=b, checks=[], added=0, duplicates=0, excluded=0)
+        info = dict(start=a, end=b, checks=[], added=0, duplicates=0, excluded=0,
+                    scheme=profile['name'], query_key=lib.key([profile['topics'], profile['days']]))
         rid = db.execute("INSERT INTO runs(started,status,profile,info) VALUES(?,'running',?,?)",
                          (stamp, profile_id, lib.dump(info))).lastrowid
     return rid, stamp, profile, info
@@ -163,7 +167,7 @@ def sync(force=False):
                         fresh=sum(p['fresh'] for p in candidates))
             finished = c.now().isoformat(timespec='seconds')
             report = digest(profile, candidates, dict(info, status=status, finished=finished))
-            save_report(info['end'], report)
+            save_report(info['end'], report, profile)
         except Exception as e:
             status = 'failed'
             info['error'] = error_name(e)
@@ -179,12 +183,25 @@ def safe_md(value):
 
 
 def digest(profile, items, run):
+    recommendations = [p for p in items if p.get('recommended')]
     lines = ['# 文献追踪日报 · ' + run['end'], '',
+             '当前方案 · ' + safe_md(profile['name']), '',
              f"北京时间 {run['start']} 至 {run['end']}，更新于 {run['finished'][11:16]}。",
              f"重点期刊 {sum(p['priority'] for p in items)} 篇，其他期刊 {sum(not p['priority'] for p in items)} 篇。"
              f"本日新发现 {sum(p['fresh'] for p in items)} 篇。", '']
-    if run['status'] != 'ok':
+    if run['status'] == 'cached':
+        lines += ['**本报告根据当前方案筛选本机文献，尚未完成对应日期与主题的联网检索。**', '']
+    elif run['status'] != 'ok':
         lines += ['**本次检索未完整完成，下列内容包含本地缓存。空结果不能代表没有发表。**', '']
+    lines += [f"## 为我推荐 · {len(recommendations)} 篇", '',
+              f"本方案最多推荐 {profile['selection']['limit']} 篇，文末保留符合筛选条件的完整清单。", '']
+    for i, p in enumerate(recommendations, 1):
+        reasons = ['偏好词 ' + w for w in p['favored']] + p['affinity']
+        if p['priority']:
+            reasons.append('重点期刊')
+        if not reasons:
+            reasons = list(p['hits'])
+        lines += [f"{i}. [{safe_md(p['title'])}](<{p['url']}>) · " + safe_md('、'.join(reasons)), '']
     lines += ['## 按主题调研', '']
     questions = ['哪些细胞类型、干预和数据集被留作独立测试？模型能否预测未见过的扰动？',
                  '预训练数据与测试集是否重叠？对照基线、外部验证和迁移任务是否充分？',
@@ -216,10 +233,28 @@ def digest(profile, items, run):
     return '\n'.join(lines) + '\n'
 
 
-def save_report(day, text):
+def current_report(db):
+    profile = lib.config(db)
+    now = c.now()
+    start, today = window(now.date(), profile['days'])
+    fingerprint = lib.key([profile['topics'], profile['days']])
+    old_key = lib.key([{k: profile[k] for k in ('topics', 'journals', 'days', 'at', 'enabled')}, bridge.sources()])
+    legacy = {r[0] for r in db.execute('SELECT id FROM runs WHERE profile=? AND started>=?', (old_key, today))}
+    previous = next((r for r in lib.recent(db, 80) if r['end'] == today and r.get('finished')
+                     and (r.get('query_key') == fingerprint or ('query_key' not in r and r['id'] in legacy))), None)
+    run = previous or dict(start=start, end=today, finished=now.isoformat(timespec='seconds'),
+                           checks=[], status='cached')
+    items = [p for p in lib.papers(db, profile, today) if lib.visible(p)]
+    return digest(profile, items, run)
+
+
+def save_report(day, text, profile=None):
     directory = lib.HOME / 'reports'
     directory.mkdir(exist_ok=True)
-    for filename in (day + '.md', 'latest.md'):
+    files = [day + '.md', 'latest.md']
+    if profile:
+        files.append(day + '-' + lib.key(profile['name']) + '.md')
+    for filename in files:
         tmp = directory / (uuid.uuid4().hex + '.tmp')
         tmp.write_text(text, encoding='utf-8')
         os.replace(tmp, directory / filename)
@@ -238,6 +273,9 @@ def prepare_one(pid):
         if not (folder / 'paper.json').exists():
             agent.prepare(pmc, folder.parent)
         paper = json.loads((folder / 'paper.json').read_text(encoding='utf-8'))
+        style = lib.config(db)['writing']
+        agent.save_json(folder / 'writing.json', style)
+        (folder / 'prompt.txt').write_text(agent.make_prompt(paper, preferences=style), encoding='utf-8')
         lib.mark(db, pid, state='queued')
     return dict(pmcid=pmc, paragraphs=len(paper['sections']), figures=len(paper['figures']),
                 missing=sum(not f['local'] for f in paper['figures']), warnings=paper.get('warnings', []))
@@ -246,8 +284,10 @@ def prepare_one(pid):
 def main():
     parser = argparse.ArgumentParser(description='科研文献追踪与调研工作台')
     sub = parser.add_subparsers(dest='cmd', required=True)
-    for name in ['sync', 'due', 'status', 'mcp', 'client-config']:
+    for name in ['sync', 'due', 'status', 'mcp', 'client-config', 'picks', 'profiles']:
         sub.add_parser(name)
+    sub.add_parser('preview').add_argument('request')
+    sub.add_parser('use').add_argument('name')
     sub.add_parser('exclude').add_argument('file', type=Path)
     sub.add_parser('configure').add_argument('file', type=Path)
     sub.add_parser('prepare').add_argument('paper_id', type=int)
@@ -268,13 +308,24 @@ def main():
         result = prepare_one(args.paper_id)
     else:
         with closing(lib.connect()) as db:
-            if args.cmd == 'exclude':
+            if args.cmd == 'preview':
+                result = lib.preview(db, lib.config(db), args.request)
+            elif args.cmd == 'profiles':
+                result = dict(active=lib.config(db)['name'], names=list(lib.profiles(db)))
+            elif args.cmd == 'use':
+                if args.name not in lib.profiles(db):
+                    parser.error('未找到已保存的方案')
+                result = lib.save_config(db, lib.profiles(db)[args.name])
+            elif args.cmd == 'picks':
+                result = lib.recommendations(db)
+            elif args.cmd == 'exclude':
                 result = {'excluded': lib.exclude(db, [s.strip() for s in args.file.read_text(encoding='utf-8-sig').splitlines() if s.strip()])}
             elif args.cmd == 'configure':
                 result = lib.save_config(db, json.loads(args.file.read_text(encoding='utf-8-sig')))
             else:
                 snap = lib.snapshot(db)
-                result = dict(topics=snap['terms'], last=snap['runs'][:1], excluded=snap['excluded'],
+                result = dict(scheme=snap['profile']['name'], topics=snap['terms'],
+                              last=snap['runs'][:1], excluded=snap['excluded'],
                               sources=source_names(), total=len(snap['papers']))
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return {'failed': 1, 'partial': 2}.get(result.get('status'), 0)

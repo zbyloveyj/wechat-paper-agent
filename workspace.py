@@ -100,10 +100,8 @@ class Handler(BaseHTTPRequestHandler):
                         mcp=radar.bridge.installed(), root=str(lib.ROOT))
             return self.reply(200, snap)
         if self.path == '/api/report':
-            report = lib.HOME / 'reports' / 'latest.md'
-            if report.exists():
-                return self.reply(200, report.read_text(encoding='utf-8'), 'text/markdown')
-            return self.reply(404, {'error': '暂无日报，请先运行检索'})
+            with closing(lib.connect()) as db:
+                return self.reply(200, radar.current_report(db), 'text/markdown')
         return self.reply(404, {})
 
     def do_POST(self):
@@ -119,12 +117,22 @@ class Handler(BaseHTTPRequestHandler):
             with closing(lib.connect()) as db:
                 if self.path == '/api/sync':
                     out = {'started': self.server.start_sync(True)}
+                elif self.path == '/api/preview':
+                    out = lib.preview(db, body['profile'], body.get('request', ''))
+                elif self.path == '/api/remove-profile':
+                    out = lib.remove_profile(db, body['name'], body['revision'])
                 elif self.path == '/api/config':
                     if self.server.running or any(r['status'] == 'running' and
                             c.now() - dt.datetime.fromisoformat(r['started']) < dt.timedelta(hours=2)
                             for r in lib.recent(db, 1)):
                         return self.reply(409, {'error': '正在追踪，结束后可以修改主题'})
-                    out = lib.save_config(db, body)
+                    if 'profile' in body:
+                        out = lib.save_config(db, body['profile'], expected=body['revision'],
+                                              create=body.get('create') is True)
+                    else:
+                        # Old clients may only send tracking fields. Keep the user's other preferences.
+                        out = lib.save_config(db, {**lib.config(db), **body})
+                    radar.save_report(str(c.now().date()), radar.current_report(db), out)
                 elif self.path == '/api/paper':
                     out = lib.mark(db, int(body['id']), state=body.get('state'),
                                    note=body.get('note'), star=body.get('star'))

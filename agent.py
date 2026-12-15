@@ -177,8 +177,11 @@ Figure裁图仅保留面板、坐标、标签和图例，半栏图不能混入�
 文章基础信息、原文链接和许可由程序添加，不要重复生成。'''
 
 
-def make_prompt(paper, style=''):
-    return SYSTEM + '\n\n风格样例（只参考表达，不继承事实）：\n' + style + '\n\n论文证据：\n' + json.dumps(paper, ensure_ascii=False)
+def make_prompt(paper, style='', preferences=None):
+    from preferences import writing_brief
+    return (SYSTEM + '\n\n' + writing_brief(preferences)
+            + '\n风格样例（只参考表达，不继承事实）：\n' + style
+            + '\n\n论文证据：\n' + json.dumps(paper, ensure_ascii=False))
 
 
 def cell(value):
@@ -227,7 +230,9 @@ def write(folder, draft_file=None, style_file=None, image_base=''):
     folder = Path(folder)
     paper = json.loads((folder / 'paper.json').read_text(encoding='utf-8'))
     style = Path(style_file).read_text(encoding='utf-8') if style_file else ''
-    prompt = make_prompt(paper, style)
+    preference_file = folder / 'writing.json'
+    preferences = json.loads(preference_file.read_text(encoding='utf-8')) if preference_file.is_file() else None
+    prompt = make_prompt(paper, style, preferences)
     (folder / 'prompt.txt').write_text(prompt, encoding='utf-8')
     if draft_file:
         draft = json.loads(Path(draft_file).read_text(encoding='utf-8'))

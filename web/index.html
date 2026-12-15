@@ -8,6 +8,7 @@
 <aside id="side">
   <div class="brand"><svg viewBox="0 0 40 40" width="38" height="38" fill="none" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="11" fill="#176a57"/><path d="M9 16l11-6 11 6-11 6zM9 21l11 6 11-6M9 26l11 6 11-6" stroke="white" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="29" cy="10" r="3.7" fill="#d6f68d" stroke="#176a57" stroke-width="1.7"/></svg>
   <div>研迹<small>PAPER RADAR</small></div><button id="hide" aria-label="关闭导航" data-act="menu" data-icon="x"></button></div>
+  <button class="profile-rail" data-act="settings" title="切换或调整个性化方案"><span data-icon="sliders"></span><span>个性化方案<strong id="schemeName">日常追踪</strong></span><span data-icon="down"></span></button>
   <nav id="nav"></nav><div class="nav-title">追踪主题<button data-act="settings" data-icon="plus" title="管理主题" aria-label="管理主题"></button></div>
   <div id="topics"></div>
   <div class="bottom"><button data-act="log" data-icon="history">检索记录</button><button data-act="settings" data-icon="sliders">追踪设置</button>
@@ -27,7 +28,7 @@
       <div class="search"><span data-icon="search"></span><input type="search" id="q" placeholder="搜标题、期刊、DOI…" aria-label="搜索文献"></div>
     </div>
     <div class="listhead"><span id="listnum"></span><div><label class="check"><input type="checkbox" id="oa"> 仅开放获取</label>
-    <select id="sort" aria-label="文献排序"><option value="best">重点期刊优先</option><option value="latest">发表时间由新到旧</option><option value="found">收录时间由新到旧</option></select></div></div>
+    <select id="sort" aria-label="文献排序"><option value="best">按个人偏好排序</option><option value="latest">发表时间由新到旧</option><option value="found">收录时间由新到旧</option></select></div></div>
     <div id="list" aria-live="polite"></div>
     <div id="comparebar" hidden></div>
     <footer>研迹 · 数据保存在本机　 <button data-act="log">查看检索范围与来源</button></footer>

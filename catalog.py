@@ -72,6 +72,11 @@ def journal_key(s):
 
 
 def terms(topic):
+    if topic.get('exact'):
+        return topic['keywords'] or [topic['name']]
+    if topic['name'] == '单细胞基础模型':
+        return list(dict.fromkeys(['single-cell foundation model', 'single cell foundation models',
+                                  'cell language model', 'scGPT', 'Geneformer'] + topic['keywords']))
     words = [w for pattern, entries in RULES if re.search(pattern, topic['name'], re.I) for w in entries]
     words.extend(topic['keywords'])
     # Free English phrases outside the curated profiles are also directly searchable.
@@ -82,6 +87,8 @@ def terms(topic):
 
 def context(topic):
     name = topic['name']
+    if topic.get('exact'):
+        return []
     if re.search(RULES[2][0], name, re.I):
         return BRAIN
     if re.search(RULES[1][0], name, re.I) and not re.search('通用|不限领域', name):
@@ -101,6 +108,9 @@ def matches(topic, paper):
     hits = [w for w in terms(topic) if found(w)]
     extra = context(topic)
     if not hits or (extra and not any(found(x) for x in extra)):
+        return []
+    if not topic.get('exact') and topic['name'] == '单细胞基础模型' and not any(
+            found(w) for w in ('single cell','single cells','scRNA-seq','scGPT','Geneformer','cell language model')):
         return []
     if extra == BRAIN:
         title = ' ' + norm(paper['title']) + ' '

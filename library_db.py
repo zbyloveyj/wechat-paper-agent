@@ -8,6 +8,7 @@ import re
 import sqlite3
 
 import catalog as c
+import preferences as pref
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get('PAPER_RADAR_HOME') or ROOT / '.radar').resolve()
@@ -29,6 +30,7 @@ def connect():
     db.execute('PRAGMA journal_mode=WAL')
     db.executescript("""
     CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS papers(
         id INTEGER PRIMARY KEY, data TEXT NOT NULL, first_seen TEXT NOT NULL,
         state TEXT DEFAULT 'unread', star INTEGER DEFAULT 0, note TEXT DEFAULT '');
@@ -67,11 +69,14 @@ def validate(data):
         name = strings([t.get('name')])[0]
         if any(x['name'].casefold() == name.casefold() for x in topics):
             raise ValueError('主题名称重复')
-        topics.append(dict(name=name, keywords=strings(t.get('keywords', []), 12), enabled=t['enabled']))
+        topic = dict(name=name, keywords=strings(t.get('keywords', []), 12), enabled=t['enabled'])
+        if t.get('exact') is True:
+            topic['exact'] = True
+        topics.append(topic)
     if not any(t['enabled'] for t in topics):
         raise ValueError('请至少启用一个主题')
     return dict(at=data['at'], days=data['days'], enabled=data['enabled'], topics=topics,
-                journals=strings(data.get('journals', []), 250))
+                journals=strings(data.get('journals', []), 250), **pref.validate(data, strings))
 
 
 def config(db):
@@ -79,11 +84,57 @@ def config(db):
     return validate(json.loads(s[0] if s else (ROOT / 'topics.json').read_text(encoding='utf-8')))
 
 
-def save_config(db, profile):
+def profiles(db):
+    saved = {r['name']: validate(json.loads(r['body'])) for r in db.execute('SELECT * FROM profiles ORDER BY name')}
+    active_profile = config(db)
+    saved[active_profile['name']] = active_profile
+    return saved
+
+
+def save_config(db, profile, *, expected=None, create=False):
     p = validate(profile)
     with db:
+        db.execute('BEGIN IMMEDIATE')
+        before = config(db)
+        saved = profiles(db)
+        if expected is not None and expected != key(saved):
+            raise ValueError('方案已在其他窗口更新，请重新打开设置')
+        if create and p['name'] in saved:
+            raise ValueError('该名称已使用，请另取一个方案名')
+        if p['name'] not in saved and len(saved) >= 30:
+            raise ValueError('最多保存 30 套方案')
+        db.execute('INSERT OR IGNORE INTO profiles VALUES(?,?)', (before['name'], dump(before)))
+        db.execute('INSERT OR REPLACE INTO profiles VALUES(?,?)', (p['name'], dump(p)))
         db.execute("INSERT OR REPLACE INTO settings VALUES('profile', ?)", (dump(p),))
     return p
+
+
+def remove_profile(db, name, expected):
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        if key(profiles(db)) != expected:
+            raise ValueError('方案已变化，请重新打开设置')
+        if config(db)['name'] == name:
+            raise ValueError('不能移除当前方案，请先切换')
+        if not db.execute('DELETE FROM profiles WHERE name=?', (name,)).rowcount:
+            raise ValueError('找不到该方案')
+    return {'removed': True}
+
+
+def preview(db, base, request=''):
+    profile = validate(base)
+    notes, skipped = [], []
+    if request:
+        source = json.loads((ROOT / 'topics.json').read_text(encoding='utf-8'))
+        proposed, notes, skipped = pref.parse(profile, request, source['journals'])
+        profile = validate(proposed)
+    items = papers(db, profile, str(c.now().date()))
+    candidates = [p for p in items if visible(p)]
+    return dict(profile=profile, changes=notes, skipped=skipped,
+                terms={t['name']: c.terms(t) for t in active(profile)},
+                candidates=len(candidates), priority=sum(p['priority'] for p in candidates),
+                preprints=sum(p['preprint'] and p['window'] and not p['excluded'] and p['state'] != 'hidden' for p in items),
+                picks=[dict(title=p['title'], id=p['id'], favored=p['favored']) for p in candidates if p['recommended']])
 
 
 def exclude(db, ids):
@@ -174,11 +225,19 @@ def papers(db, profile, today):
                  window=bool(hits) and start <= p['date'] <= str(today), hits=hits,
                  priority=not p['preprint'] and c.journal_key(p['journal']) in preferred)
         result.append(p)
-    return sorted(result, key=lambda p: (p['priority'], p['date'], p['oa'], p['id']), reverse=True)
+    return pref.rank(result, profile)
 
 
 def visible(p):
     return p['window'] and not p['excluded'] and p['state'] != 'hidden' and not p['preprint']
+
+
+def recommendations(db, new_only=False):
+    profile = config(db)
+    rows = papers(db, profile, str(c.now().date()))
+    fields = ('id', 'title', 'doi', 'date', 'journal', 'url', 'hits', 'favored', 'affinity', 'oa', 'priority', 'fresh')
+    return dict(scheme=profile['name'], limit=profile['selection']['limit'],
+                papers=[{k: p[k] for k in fields} for p in rows if p['recommended'] and (not new_only or p['fresh'])])
 
 
 def recent(db, n=8):
@@ -196,5 +255,7 @@ def snapshot(db):
         counts = collections.Counter(c.norm(k) for p in items if name in p['hits'] and visible(p)
                                      for k in set(p['keywords']) if 3 <= len(k) <= 60)
         suggestions[name] = [k for k, n in counts.most_common(30) if n > 1 and k not in map(c.norm, known)][:5]
-    return dict(profile=profile, today=day, papers=items, runs=recent(db), terms=vocabulary,
+    saved = profiles(db)
+    return dict(profile=profile, profiles=list(saved.values()), revision=key(saved), today=day, papers=items,
+                runs=recent(db), terms=vocabulary,
                 suggestions=suggestions, excluded=db.execute('SELECT COUNT(*) FROM excluded').fetchone()[0])

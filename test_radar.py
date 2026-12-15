@@ -11,6 +11,7 @@ import catalog as c
 import library_db as lib
 import mcp_bridge
 import radar
+import agent
 
 POINT = dt.datetime(2026, 1, 2, 8, 0, tzinfo=c.CST)
 TOPIC = dict(name='虚拟细胞', keywords=[], enabled=True)
@@ -154,6 +155,110 @@ class Tracking(unittest.TestCase):
         lib.mark(self.db, 1, state='hidden')
         self.assertEqual(self.run_jobs({'A': adapter([RAW])})['candidates'], 0)
 
+    def test_preview_parses_chinese_without_any_writes_or_network(self):
+        phrase = ('每天下午三点半追踪近一周的虚拟细胞和单细胞基础模型，只看 Nature Methods 和 Cell，'
+                  '排除综述和预印本，仅开放获取，最多三篇，面向研究生，深入浅出，约2500字，重点讲实验对照')
+        before = self.db.total_changes
+        with patch.object(c, 'fetch', side_effect=AssertionError('offline preview')):
+            out = lib.preview(self.db, self.profile, phrase)
+        self.assertEqual(self.db.total_changes, before)
+        self.assertEqual(self.profile, lib.config(self.db))
+        p = out['profile']
+        self.assertFalse(out['skipped'])
+        self.assertEqual((p['days'], p['at'], p['journals']), (7, '15:30', ['Nature Methods', 'Cell']))
+        self.assertTrue(all(p['selection'][k] for k in ['only_oa', 'only_journals', 'no_reviews', 'no_preprints']))
+        self.assertEqual(p['selection']['limit'], 3)
+        self.assertEqual(p['writing'], dict(audience='研究生', tone='深入浅出', words=2500, focus='实验对照'))
+        self.assertEqual(list(out['terms']), ['虚拟细胞', '单细胞基础模型'])
+
+    def test_incremental_changes_and_unsupported_instructions(self):
+        p = lib.preview(self.db, self.profile, '每天早上8:30，优先 AJP、MP 和 JAMA Psychiatry')['profile']
+        r = lib.preview(self.db, p, '添加主题睡眠队列(sleep cohort)，优先单细胞，按影响因子大于50排序')
+        self.assertEqual(r['profile']['at'], '08:30')
+        self.assertEqual(len(r['profile']['journals']), 3)
+        self.assertEqual(r['terms']['睡眠队列'], ['sleep cohort'])
+        self.assertEqual(r['profile']['selection']['favor'], ['单细胞'])
+        self.assertEqual(r['skipped'], ['按影响因子大于50排序'])
+        self.assertRaises(ValueError, lib.preview, self.db, p, '每天25:30')
+        self.assertRaises(ValueError, lib.preview, self.db, p, '最多101篇')
+        self.assertRaises(ValueError, lib.preview, self.db, p, '必含RNA，排除RNA')
+
+    def test_multiple_profiles_note_preservation_and_races(self):
+        self.run_jobs({'A': adapter([RAW])})
+        lib.mark(self.db, 1, star=True, note='private notes', state='read')
+        snap = lib.snapshot(self.db)
+        other = dict(self.profile, name='专刊收集', days=10)
+        lib.save_config(self.db, other, create=True, expected=snap['revision'])
+        self.assertEqual(len(lib.profiles(self.db)), 2)
+        self.assertRaises(ValueError, lib.save_config, self.db, other, create=True)
+        self.assertRaises(ValueError, lib.save_config, self.db, self.profile, expected=snap['revision'])
+        self.assertRaises(ValueError, lib.remove_profile, self.db, other['name'], lib.key(lib.profiles(self.db)))
+        lib.save_config(self.db, self.profile)
+        lib.remove_profile(self.db, other['name'], lib.key(lib.profiles(self.db)))
+        after = lib.snapshot(self.db)
+        self.assertEqual((after['profile']['days'], len(after['profiles'])), (3, 1))
+        self.assertEqual(after['papers'][0]['note'], 'private notes')
+        self.assertTrue(after['papers'][0]['star'])
+
+    def test_soft_ranking_hard_filters_and_daily_limit(self):
+        rows = [RAW, dict(RAW, doi='10.1234/b', title='Virtual cell for protein folding', journal='Computing'),
+                dict(RAW, doi='10.1234/c', title='Virtual cell in mice', oa=False),
+                dict(RAW, doi='10.1234/d', title='Virtual cell review', kind='Review'),
+                dict(RAW, doi='10.1234/e', title='Virtual cell as preprint', preprint=True)]
+        self.run_jobs({'A': adapter(rows)})
+        with patch.object(c, 'now', return_value=POINT):
+            r = lib.preview(self.db, self.profile, '优先蛋白质，排除小鼠和综述，隐藏预印本，最多1篇')
+            self.assertEqual((r['candidates'], r['preprints'], len(r['picks'])), (2, 0, 1))
+            self.assertIn('protein', r['picks'][0]['title'])
+            p = lib.preview(self.db, r['profile'], '仅开放获取，只看 Nature Methods')
+            self.assertEqual(p['candidates'], 1)
+            self.assertEqual(lib.preview(self.db, p['profile'], '必含蛋白质')['candidates'], 0)
+            lib.save_config(self.db, r['profile'])
+            self.assertIn('为我推荐 · 1 篇', radar.current_report(self.db))
+            self.assertEqual(len(lib.recommendations(self.db)['papers']), 1)
+
+    def test_star_boost_is_optional_and_never_overrides_filters(self):
+        self.run_jobs({'A': adapter([RAW,dict(RAW, doi='10.1234/t', title='New virtual cell study', journal='Other')])})
+        lib.mark(self.db, 1, star=True, note='must remain private', state='read')
+        with patch.object(c, 'now', return_value=POINT):
+            p = lib.preview(self.db, self.profile, '参考我的收藏，只推荐未读')['profile']
+            lib.save_config(self.db, p)
+            picks = lib.recommendations(self.db)
+            self.assertEqual(len(picks['papers']), 1)
+            self.assertTrue(picks['papers'][0]['affinity'])
+            self.assertNotIn('private', lib.dump(picks))
+            self.assertEqual(lib.preview(self.db, p, '只看 Nature Methods')['picks'], [])
+
+    def test_writing_profile_captured_when_preparing_cached_paper(self):
+        self.run_jobs({'A': adapter([dict(RAW, pmcid='PMC81')])})
+        folder = lib.HOME / 'reading' / 'PMC81'
+        folder.mkdir(parents=True)
+        agent.save_json(folder/'paper.json', dict(sections=[dict(id='p1')], figures=[], authors=['Test'],
+                                                  source='https://example.org/paper', license='CC BY', **RAW))
+        p = lib.preview(self.db, self.profile, '面向临床医生，写作侧重样本代表性，目标2500字')['profile']
+        lib.save_config(self.db, p)
+        radar.prepare_one(1)
+        frozen = (folder/'prompt.txt').read_text(encoding='utf-8')
+        self.assertIn('临床医生', frozen)
+        self.assertIn('样本代表性', frozen)
+        lib.save_config(self.db, self.profile)
+        agent.save_json(folder/'offline.json', dict(title='稿件', overview='概述[证据:p1]', sections=[]))
+        agent.write(folder, folder/'offline.json')
+        self.assertEqual(frozen, (folder/'prompt.txt').read_text(encoding='utf-8'))
+        self.assertNotIn('临床医生', (folder/'article.md').read_text(encoding='utf-8'))
+
+    def test_upgrading_day_keeps_existing_success_and_reports_in_scope(self):
+        self.run_jobs({'A': adapter([RAW])})
+        p = lib.preview(self.db, self.profile, '优先蛋白质，面向研究生')['profile']
+        lib.save_config(self.db, p)
+        self.assertEqual(self.run_jobs({'A': adapter([RAW])}, force=False)['status'], 'already_ran')
+        with patch.object(c, 'now', return_value=POINT):
+            self.assertNotIn('尚未完成对应日期', radar.current_report(self.db))
+            lib.save_config(self.db, dict(p, name='不同方向', topics=[dict(TOPIC, name='空间转录组')]))
+            new = radar.current_report(self.db)
+            self.assertIn('尚未完成对应日期', new)
+            self.assertNotIn(RAW['title'], new)
+
 
 @unittest.skipUnless(mcp_bridge.installed(), 'Optional MCP SDK smoke test')
 class MCPIntegration(unittest.TestCase):
@@ -167,6 +272,11 @@ class MCPIntegration(unittest.TestCase):
             result = asyncio.run(mcp_bridge.call(dict(command=sys.executable, args=[str(file)],
                                                       tool='tracking_status'), {}, timeout=20))
             self.assertIn('虚拟细胞', result['terms'])
+            self.assertNotIn('writing', result['profile'])
+            result = asyncio.run(mcp_bridge.call(dict(command=sys.executable, args=[str(file)],
+                                                      tool='preview_preferences'), {'request': '近七天，优先单细胞'}, timeout=20))
+            self.assertIn('近 7 天', result['changes'])
+            self.assertNotIn('profile', result)
 
 
 if __name__ == '__main__':
